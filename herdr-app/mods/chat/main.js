@@ -940,7 +940,7 @@ export default class HerdrChat extends View {
   takeQuotes(shown) {
     const got = takeQuotes(this.uid, this.place?.space, shown);
     if (!got.length) return false;
-    this.quotes = [...(this.quotes ?? []), ...got.map((q) => ({ id: q.id, text: q.text, from: q.from ?? null }))];
+    this.quotes = [...(this.quotes ?? []), ...got.map((q) => ({ id: q.id, text: q.text, from: q.from ?? null, lang: q.lang ?? null }))];
     this.composer.focus();
     return true;
   }
@@ -977,7 +977,7 @@ export default class HerdrChat extends View {
     if (!body.trim() && !images.length) return;
     const quotes = this.quotes ?? [];
     // The quote cards go in front of the message as Markdown quotes; a client command keeps them.
-    const text = quotes.length && !body.trim().startsWith("/") ? `${quotes.map((q) => quoteMarkdown(q.text, q.from)).join("")}${body}` : body;
+    const text = quotes.length && !body.trim().startsWith("/") ? `${quotes.map((q) => quoteMarkdown(q.text, q.from, q.lang)).join("")}${body}` : body;
     const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim());
     // /reload on a host older than the install restarts the host, not just the agent.
     if (m?.[1] === "reload" && !images.length && this.updater.canRestart(this.conn.welcome)) {

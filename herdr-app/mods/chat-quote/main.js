@@ -1,5 +1,6 @@
 // chat-quote: the small "Answer" button a chat opens over a selection in an answer
-// (chat/main.js selected). A click hands the selection to that chat as a quote,
+// (chat/main.js selected), or another mod opens over a selection of its own (a file editor:
+// props `from`, its file and lines, and `lang`, for a code block). A click hands the selection to that chat as a quote,
 // through shared state (chat/quote.js QUOTES; mods can't import each other), and
 // tells the shown chats to take it at once (`chat.quotes`). A click beside it,
 // or Esc, closes it and nothing is quoted.
@@ -17,7 +18,7 @@ export default class ChatQuote extends View {
     if (p.text) {
       const now = Date.now();
       const list = (Array.isArray(shared(QUOTES)) ? shared(QUOTES) : []).filter((q) => now - (q?.at ?? 0) < STALE_MS);
-      setShared(QUOTES, [...list, { id: `q${now.toString(36)}`, chat: p.chat ?? null, space: p.space ?? null, text: p.text, at: now }]);
+      setShared(QUOTES, [...list, { id: `q${now.toString(36)}`, chat: p.chat ?? null, space: p.space ?? null, text: p.text, from: p.from ?? null, lang: p.lang ?? null, at: now }]);
       run("chat.quotes");
     }
     closeOverlay(p.overlay);

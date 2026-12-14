@@ -4,13 +4,21 @@
 
 import { setShared, shared } from "herdr";
 
-/** Shared state: [{id, chat?, space, text, from?, at}], quotes waiting for chat `chat`, else for a chat in `space`. */
+/** Shared state: [{id, chat?, space, text, from?, lang?, at}], quotes waiting for chat `chat`, else for a chat in `space`.
+ *  `lang`: the text is code (a file's), sent as a fenced block in that language. */
 export const QUOTES = "herdr-chat.quotes";
 
-/** A quote as Markdown: a "From …:" line when it says where it's from, each line behind "> ", and an empty line for the note. */
-export function quoteMarkdown(text, from) {
+/** A quote as Markdown: a "From …:" line when it says where it's from, then each line behind "> "
+ *  (code: a fenced block, its indentation kept), and an empty line for the note. */
+export function quoteMarkdown(text, from, lang = null) {
+  const where = from ? `From \`${from.replace(/`/g, "")}\`:\n` : "";
+  if (lang != null) {
+    const code = String(text ?? "").replace(/\s+$/, "");
+    const fence = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    return `${where}${fence}${lang === "txt" ? "" : lang}\n${code}\n${fence}\n\n`;
+  }
   const body = String(text ?? "").replace(/\s+$/, "").split("\n").map((l) => (l.trim() ? `> ${l}` : ">")).join("\n");
-  return `${from ? `From ${from}:\n` : ""}${body}\n\n`;
+  return `${where}${body}\n\n`;
 }
 
 /**
