@@ -1,1 +1,8 @@
-{ "place": "none", "title": "Chat", "focusable": true }
+{
+  "place": "none",
+  "title": "Chat",
+  "focusable": true,
+  "palette": [
+    { "title": "Chat: Toggle Vim Mode", "command": "chat.vim", "group": "Chat", "words": "vim modal normal insert visual keys composer" }
+  ]
+}

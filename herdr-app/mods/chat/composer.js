@@ -13,6 +13,12 @@
 //                  choose, ↑ ↓ move, Enter answers, Esc denies
 //   HerdrChatQuestions the same for a questions card, and Space ticks
 // Esc is ours in all of them.
+//
+// Vim mode (vim.js, on unless turned off): the same element also says
+// HerdrChatVim in normal and visual mode, where the keys the Textarea would
+// edit with (Backspace, Delete, Tab, ←, →, Ctrl+D/U/R) are ours, and
+// HerdrChatVimInsert in insert mode, where Ctrl+[ is Esc. Every other key of
+// normal mode comes to on_key_down before the Textarea types it.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
@@ -20,11 +26,15 @@ import { alpha, baseName, fileChip, icon, spinner, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
+import * as vim from "./vim.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 export const ACTIONS = ["herdrchat_enter", "herdrchat_up", "herdrchat_down", "herdrchat_tab", "herdrchat_escape", "herdrchat_space", ...DIGITS.map((d) => `herdrchat_digit_${d}`)];
+// Vim's normal-mode keys the Textarea binds itself: its own keys win over on_key_down. Action → key (vim.js).
+const VIM_KEYS = { backspace: "backspace", delete: "delete", tab: "tab", left: "left", right: "right", "ctrl-d": "ctrl-d", "ctrl-u": "ctrl-u", "ctrl-r": "ctrl-r" };
+const vimAction = (k) => `herdrchat_vim_${k.replace("-", "_")}`;
 
 // The composer's bindings in the app's keymap (keymap.js says when).
 export function bindComposerKeys(cx) {
@@ -51,7 +61,14 @@ export function bindComposerKeys(cx) {
   b.push({ keystroke: "escape", action: "herdrchat_dialog_escape", context: "HerdrChatDialog" });
   b.push({ keystroke: "escape", action: "herdrchat_dialog_escape", context: "HerdrChatEditor" });
   b.push({ keystroke: PLATFORM.submitChord, action: "herdrchat_dialog_enter", context: "HerdrChatEditor > Input" });
+  for (const k of Object.keys(VIM_KEYS)) b.push({ keystroke: k, action: vimAction(k), context: "HerdrChatVim > Input" });
   cx.bind_keys(b);
+  // Apart: a keymap that refused the chord would refuse the whole list.
+  try {
+    cx.bind_keys(["HerdrChatVim > Input", "HerdrChatVimInsert > Input"].map((context) => ({ keystroke: "ctrl-[", action: "herdrchat_vim_esc", context })));
+  } catch (e) {
+    console.log(`chat: Ctrl+[ is not Esc in Vim mode: ${e}`);
+  }
 }
 
 // Fuzzy-ish rank: prefix > word start > substring > subsequence.
@@ -77,7 +94,8 @@ const THUMB = { w: 64, h: 48 };
 export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
   // `onRemoveChip(chip)`: an image chip's ✕.
-  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills }) {
+  // `vimOn()`: whether Vim mode is on (main.js).
+  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills, vimOn }) {
     this.ta = TextareaState.new({ placeholder: placeholder ?? "Message…" });
     this.ta.set_auto_grow(1, 10);
     this.skills = skills ?? (() => []);
@@ -89,6 +107,8 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
+    this.vimOn = vimOn ?? (() => false);
+    this.vim = vim.insert(vim.create(), "", { start: 0, end: 0 }); // a new message starts in insert mode
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
@@ -209,6 +229,55 @@ export class Composer {
     this.chips = [];
     this.menu = null;
     this.history = null;
+    this.vimReset();
+  }
+
+  // ---- Vim mode (vim.js) -----------------------------------------------------------
+
+  // Insert mode, from the text as it is: a sent message, Vim mode turned on.
+  vimReset() {
+    this.vim = vim.insert(this.vim, this.value, { start: this.value.length, end: this.value.length });
+  }
+
+  // "NORMAL", "INSERT 2d"…, or null with Vim mode off.
+  vimLabel() {
+    return this.vimOn() ? vim.label(this.vim) : null;
+  }
+
+  // One key for vim.js, its edit and selection put in the Textarea. `c.scroll`: an empty
+  // composer's j, k, Ctrl+D, Ctrl+U, gg and G, for the timeline.
+  vimPress(key, c, cx) {
+    const text = this.ta.value();
+    const r = vim.press(this.vim, text, this.ta.selected_range(), key, { scroll: true });
+    this.vim = r.state;
+    if (r.text !== text) {
+      const d = vim.diff(text, r.text);
+      this.ta.set_selected_range({ start: d.start, end: d.end });
+      this.ta.replace(d.insert);
+      this.value = this.ta.value();
+    }
+    if (r.handled) this.ta.set_selected_range(r.sel);
+    if (r.action?.scroll) c.scroll?.(r.action, cx);
+    if (this.vim.mode !== "insert") this.menu = null;
+    cx.notify();
+    return r;
+  }
+
+  // A key the Textarea didn't bind: in normal and visual mode Vim's, never typed.
+  vimKey(e, c, cx) {
+    if (!this.vimOn() || !this.focused) return;
+    const key = vim.keyOf(e);
+    if (!key) return;
+    if (key === "esc") return void (this.vimEscape(c, cx) || c.action("herdrchat_escape", cx));
+    if (key === "enter" && this.vim.mode === "normal" && !this.vim.pending.length) return; // Enter sends, as in insert mode
+    if (this.vim.mode !== "insert" && this.vimPress(key, c, cx).handled) cx.stop_propagation();
+  }
+
+  // Esc: insert or visual mode → normal mode (an open menu closes); in normal mode with nothing
+  // pending, false: the chat's own Esc (stop the run, deny the card, close a menu).
+  vimEscape(c, cx) {
+    if (!this.vimOn() || !this.focused) return false;
+    return this.vimPress("esc", c, cx).action !== "escape";
   }
 
   context() {
@@ -245,6 +314,7 @@ export class Composer {
   // "@query" at the end.
   wanted() {
     const v = this.value;
+    if (this.vimOn() && this.vim.mode !== "insert") return null; // menus are for typing
     const inPill = (at) => this.tokens().some((t) => t.range.start <= at && t.range.end > at);
     const slash = /^\/([^\s]*)$/.exec(v);
     if (slash && !inPill(0)) return { kind: "slash", query: slash[1], start: 0 };
@@ -292,8 +362,16 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     });
-    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
-    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
+    const vimCtx = !this.vimOn() ? "" : this.vim.mode === "insert" ? " HerdrChatVimInsert" : " HerdrChatVim";
+    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context() + vimCtx);
+    for (const a of ACTIONS) {
+      // Esc goes to Vim mode first (a key: chat.key:escape, the E2E's, stays the chat's).
+      wrap = wrap.on_action(a, (_e, cx) => (a === "herdrchat_escape" && this.vimEscape(c, cx)) || c.action(a, cx));
+    }
+    if (vimCtx) {
+      wrap = wrap.on_key_down((e, cx) => this.vimKey(e, c, cx)).on_action("herdrchat_vim_esc", (_e, cx) => this.vimEscape(c, cx) || c.action("herdrchat_escape", cx));
+      for (const [k, key] of Object.entries(VIM_KEYS)) wrap = wrap.on_action(vimAction(k), (_e, cx) => { this.vimPress(key, c, cx); });
+    }
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(14).pt(12).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => skillPillEl(tok, t)));

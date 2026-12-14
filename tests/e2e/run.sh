@@ -134,6 +134,8 @@ ready() {
   sleep 0.6
   cmd focus
   until_ '[ "$(d "d[\"composer\"][\"focused\"]")" = true ]' 5 || note "the composer didn't report focus"
+  # The flows press Esc for the chat's own Esc: Vim mode (on by default) would take the first one.
+  cmd vim:off
 }
 # Type a prompt and press Enter, checked: the composer empties once it's sent
 # (a dropped Enter is pressed again, after a Shift to prime the bindings).

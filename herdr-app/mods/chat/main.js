@@ -24,6 +24,7 @@
 //   widget:<key>, status:hide|show:<key>, queue:edit|move|remove:<message id> (a queued row),
 //   status:toggle-hidden, statuses (the +N popover), plan (opens or closes the plan strip's steps),
 //   handoff:return|show|close|cancel (the hand-off banner), conflict:go|take
+//   · vim (Vim mode on or off: the palette's "Chat: Toggle Vim Mode") · vim:on|off
 
 import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
@@ -57,6 +58,10 @@ const COL_MAX = 800;
 const TIMELINE_MIN = 120; // px of chat a tall dialog card leaves on screen (its list scrolls instead)
 const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) for its place and its host's hiding
 const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before the app's next read (beforeAppRead)
+const VIM = "herdr-chat.vim"; // shared {on, at}: Vim mode in the composer; none yet is on
+const VIM_ONCE = 500; // ms a toggle of Vim mode holds against the same command reaching another chat
+const VIM_LINE = 60; // layout px of timeline a j or k scrolls
+const vimOn = () => shared(VIM)?.on !== false;
 let VIEWS = 0;
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -142,6 +147,7 @@ export default class HerdrChat extends View {
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
+      vimOn: () => vimOn(),
     });
     this.conn = new Connection({
       chat: this.chat,
@@ -1259,6 +1265,7 @@ export default class HerdrChat extends View {
         this.composer.focus();
         break;
       case "newChat": return this.newChat(cx);
+      case "vim": return this.toggleVim(cx);
       default: this.log(`unknown shortcut ${a}`);
     }
     this.debug.mark();
@@ -1932,6 +1939,30 @@ export default class HerdrChat extends View {
     else if (c === "outside") this.outside(cx);
     else if (c.startsWith("shortcut:")) this.shortcut(c.slice(9), cx);
     else if (c.startsWith("type:")) { this.composer.set(this.composer.value + c.slice(5)); this.updateMenu(cx); } // E2E: when the window drops keys
+    else if (c === "vim") {
+      // Every shown chat gets the palette's command: the first one turns it, the others see it turned.
+      if (Date.now() - (shared(VIM)?.at ?? 0) > VIM_ONCE) this.toggleVim(cx);
+    } else if (c === "vim:on" || c === "vim:off") this.setVim(c === "vim:on");
+  }
+
+  // Vim mode in the composer (vim.js), for every chat: shared state, kept by Herdr.
+  setVim(on) {
+    setShared(VIM, { on, at: Date.now() });
+    this.composer.vimReset();
+  }
+
+  toggleVim(cx) {
+    this.setVim(!vimOn());
+    this.flash(vimOn() ? "Vim mode on: Esc for normal mode" : "Vim mode off", cx);
+  }
+
+  // An empty composer's j, k, Ctrl+D, Ctrl+U, gg and G in normal mode (vim.js): the timeline.
+  vimScroll({ scroll, count }) {
+    const half = Math.max(VIM_LINE, this.timeline.viewH / 2);
+    if (scroll === "top") this.timeline.toTop();
+    else if (scroll === "bottom") this.timeline.toBottom();
+    else this.timeline.scrollBy(count * (scroll === "up" ? VIM_LINE : scroll === "down" ? -VIM_LINE : scroll === "half-up" ? half : -half));
+    this.debug.mark();
   }
 
   // ---- terminal hand-offs ----------------------------------------------------------
@@ -2210,7 +2241,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, vim: this.composer.vimLabel() },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -2408,10 +2439,11 @@ export default class HerdrChat extends View {
     const keyName = (a, plain) => (chordOf(a) === "enter" ? plain : keyHint(a));
     const sendKey = keyName("steer", "Enter");
     const followKey = keyName("followUp", null);
+    const vimLabel = this.composer.vimLabel();
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx), scroll: (a) => this.vimScroll(a) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -2421,8 +2453,10 @@ export default class HerdrChat extends View {
       .children([widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t), quoteCards(this, t)].filter(Boolean))
       .child(composer)
       .children([widgetTray(this, below, t)].filter(Boolean))
-      // The hint line, and the branch at its right end.
+      // The hint line: Vim's mode at its left, the branch at its right end.
       .child(h_flex().h(16).px(6).gap(10).items_center()
+        .when(Boolean(vimLabel), (e) => e.child(div().flex_none().text_size(10.5).font_family(monoFont()).font_semibold()
+          .text_color(this.composer.vim.mode === "insert" ? t.dim : t.accent).child(vimLabel ?? "")))
         .child(div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)

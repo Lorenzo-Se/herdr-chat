@@ -72,6 +72,12 @@ export class Timeline {
     this.sticky = true;
   }
 
+  // The first row loaded (older ones page in from there: view()'s onNearTop).
+  toTop() {
+    this.sticky = false;
+    this.top = 0;
+  }
+
   // Items were put in front (history): keep what's on screen where it is. The
   // next view() finds one of the rows shown now and puts it back at the same
   // y. (The items themselves don't say how much room they take: tools and

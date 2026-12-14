@@ -45,11 +45,33 @@ Konsole's Ctrl+Alt+T).
 | `latest` | ⇧⌘B (`cmd-shift-b`) | Scrolls to the latest message. |
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
+| `vim` | none | Turns Vim mode in the composer on or off (below), for every chat. So does "Chat: Toggle Vim Mode" in the command palette. |
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new
 line. If you unbind `steer` (or move it to another chord), Enter in the composer
 types a new line.
+
+## Vim mode
+
+The composer has Vim's modes, on unless you turn them off (`vim` above). The
+mode shows at the left of the hint line under the composer. A new message
+starts in insert mode, where the composer types as ever: the slash and @
+menus, Enter, Shift+Enter and the shortcuts work there as without Vim.
+
+- **Esc** (or Ctrl+[) in insert mode goes to normal mode, and closes an open
+  menu. In normal mode with nothing pending, Esc is the chat's own: it stops
+  the run, denies or cancels a card, closes a picker.
+- **Enter** sends in every mode, as `steer` does.
+- **Normal mode:** `h j k l` `w b e` `W B E` `0 ^ $` `gg G` `f t F T` + a
+  character, `;` `,`, counts (`3j`, `d2w`); `d c y` with a motion, doubled
+  (`dd cc yy`) or with a text object (`iw aw`, `i" a"`, `i( a(` and the other
+  brackets); `x X D C Y s S p P r J ~`; `i I a A o O`; `u` and Ctrl+R; `.`;
+  `v` and `V` for visual mode. A drag in the composer is visual mode too.
+- **Visual mode:** the motions, then `d x c s y p r J ~ u U o`, Esc.
+- **An empty composer** in normal mode scrolls the chat: `j` `k` a line,
+  Ctrl+D and Ctrl+U half a screen, `gg` to the top, `G` to the latest message.
+  With text in it, these move in the text.
 
 ## Cards
 
