@@ -194,7 +194,7 @@ function report(it, c) {
       .child(v_flex().border_t_1().border_color(c.line).px(12).py(8).gap(6).text_size(13.5).line_height("20px")
         .when(skills.length > 0, (e) => e.child(skillPills(it, c)).children(skillBodies(it, c)))
         // One TextView per paragraph, like an answer: a single one thousands of px tall flickers while it scrolls.
-        .when(Boolean(text) || !skills.length, (e) => e.child(markdown(`rp-${it.id}-${open ? 1 : 0}`, shown || " ", c.openLink)))
+        .when(Boolean(text) || !skills.length, (e) => e.child(markdown(`rp-${it.id}-${open ? 1 : 0}`, shown || " ", c.openLink, c.select)))
         .children(pics ? [pics] : []))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
@@ -232,7 +232,7 @@ export function thinking(it, c) {
         : div().flex_none().child(label))
       .when(secs != null, (e) => e.child(div().flex_none().text_color(t.dim).child(`${secs}s`))))
     .when(open, (e) => e.child(div().ml(9).mt(2).mb(6).pl(14).border_l_1().border_color(t.border).text_size(13).line_height("20px")
-      .text_color(t.dim).italic().child(prose(`th-${it.id}`, it.text || " ", c.openLink))));
+      .text_color(t.dim).italic().child(prose(`th-${it.id}`, it.text || " ", c.openLink, c.select))));
 }
 
 const TOOL_ICON = { bash: "terminal", read: "file-text", edit: "pencil", write: "file-plus", search: "search", web: "globe", agent: "bot", generic: "wrench" };

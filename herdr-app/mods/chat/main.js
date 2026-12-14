@@ -39,7 +39,8 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
-import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
+import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, quoteCards, widgetTray } from "./chrome.js";
+import { quoteMarkdown, takeQuotes } from "./quote.js";
 import { openFile } from "./files.js";
 import { linkTarget } from "./links.js";
 import { Composer } from "./composer.js";
@@ -371,6 +372,7 @@ export default class HerdrChat extends View {
       if (this.updateTick(shown, cx)) changed = true;
       this.keepHostHidden(me, cx);
       if (this.redirectFocus(cx)) changed = true;
+      if (this.takeQuotes(shown)) changed = true;
     }
     if (shown) this.markSeen(me, cx);
     if (this.sub && this.subKey() !== this.lastSubKey) { this.lastSubKey = this.subKey(); changed = true; } // the header bar
@@ -920,6 +922,36 @@ export default class HerdrChat extends View {
     });
   }
 
+  // A selection in an answer (rich.js prose, also inside a finished block's CodeView) settled: a
+  // small "Answer" button over where it ended (the chat-quote mod). Only its click quotes it; a
+  // click beside it closes it. A new selection replaces it.
+  selected(_id, sel, _cx) {
+    const text = sel?.text?.trim();
+    if (!text || !sel.position) return;
+    if (this.quotePopup) closeOverlay(this.quotePopup);
+    const { x, y } = sel.position;
+    this.quotePopup = openOverlay({ mod: "chat-quote", kind: "popup", frame: "none", width: 92, height: 32,
+      at: { x: Math.max(0, x - 46), y: Math.max(0, y - 38) }, props: { chat: this.uid, space: this.place?.space ?? null, text } });
+  }
+
+  // Quotes handed to this chat (the chat-quote button) or to its space's chats (chat-menu's
+  // Quote in chat), from shared state (quote.js): cards above the composer (chrome.js quoteCards),
+  // put in front of the next message when it's sent.
+  takeQuotes(shown) {
+    const got = takeQuotes(this.uid, this.place?.space, shown);
+    if (!got.length) return false;
+    this.quotes = [...(this.quotes ?? []), ...got.map((q) => ({ id: q.id, text: q.text, from: q.from ?? null }))];
+    this.composer.focus();
+    return true;
+  }
+
+  removeQuote(id, cx) {
+    this.quotes = (this.quotes ?? []).filter((q) => q.id !== id);
+    this.debug.mark();
+    cx.notify();
+    this.composer.focus();
+  }
+
   // Text (and image chips) handed back to the composer: a queued message taken out to edit, a send
   // the agent rejected, text the host returns (`editorText`). It goes after what is typed there,
   // never over it.
@@ -940,9 +972,12 @@ export default class HerdrChat extends View {
     this.editingQueued = null;
     // The draft as typed (its skill pills as `/skill:…`, its chips), for when the send fails.
     const draft = { text: this.composer.value.replace(/\s+$/, ""), images: this.composer.chips.map((c) => ({ path: c.path, size: c.size })) };
-    const text = this.composer.message().replace(/\s+$/, "");
+    const body = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
-    if (!text.trim() && !images.length) return;
+    if (!body.trim() && !images.length) return;
+    const quotes = this.quotes ?? [];
+    // The quote cards go in front of the message as Markdown quotes; a client command keeps them.
+    const text = quotes.length && !body.trim().startsWith("/") ? `${quotes.map((q) => quoteMarkdown(q.text, q.from)).join("")}${body}` : body;
     const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim());
     // /reload on a host older than the install restarts the host, not just the agent.
     if (m?.[1] === "reload" && !images.length && this.updater.canRestart(this.conn.welcome)) {
@@ -960,6 +995,7 @@ export default class HerdrChat extends View {
       }
     }
     this.composer.clear();
+    if (text !== body) this.quotes = [];
     this.timeline.toBottom();
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
     // comes back as `editorText` instead). A send that timed out or lost the link may have gone through
@@ -969,6 +1005,7 @@ export default class HerdrChat extends View {
       try {
         await this.req("send", { text, ...(images.length ? { images } : {}), mode }, cx, { timeout: sendTimeout });
       } catch (e) {
+        if (text !== body && !this.quotes?.length) this.quotes = quotes;
         this.toComposer(draft.text, draft.images);
         this.editingQueued ??= editing;
         this.flash(`send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`, cx);
@@ -1877,6 +1914,9 @@ export default class HerdrChat extends View {
     }
     if (c === "focus") this.focusInput(); else if (c.startsWith("toggle:")) this.toggle(c.slice(7), cx);
     else if (c.startsWith("click:")) this.control(c.slice(6), cx);
+    else if (c === "quotes") { if (this.takeQuotes(true)) { this.debug.mark(); cx.notify(); } }
+    else if (c === "unquote") { this.quotes = []; this.debug.mark(); cx.notify(); } // E2E
+    else if (c.startsWith("quote:")) { this.quotes = [...(this.quotes ?? []), { id: `e2e${Date.now()}`, text: c.slice(6), from: null }]; this.debug.mark(); cx.notify(); } // E2E
     else if (c.startsWith("scroll:by:")) {
       const dy = Number(c.slice(10));
       if (Number.isFinite(dy)) this.timeline.scrollBy(dy); else this.log(`scroll:by: not a number: ${c.slice(10)}`);
@@ -2307,7 +2347,7 @@ export default class HerdrChat extends View {
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       traceActions: (id, list) => { this.hoverActions = { id, list }; },
-      openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it, cx) => this.editResend(it, cx),
+      openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), select: (id, sel, cx) => this.selected(id, sel, cx), editResend: (it, cx) => this.editResend(it, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
@@ -2378,7 +2418,7 @@ export default class HerdrChat extends View {
     const bottom = v_flex().id("chat-bottom").w_full().gap(8)
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); } })
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), c)))
-      .children([widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t)].filter(Boolean))
+      .children([widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t), quoteCards(this, t)].filter(Boolean))
       .child(composer)
       .children([widgetTray(this, below, t)].filter(Boolean))
       // The hint line, and the branch at its right end.

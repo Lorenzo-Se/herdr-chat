@@ -14,7 +14,7 @@
 import Menu from "./menu-base.js";
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, closeOverlay, nextCommand, openOverlay, props, readTextFile, run, terminals, theme } from "herdr";
+import { appHome, closeOverlay, focused, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, terminalRows, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
 import os from "os";
 
@@ -68,6 +68,68 @@ export function tuiOf(p) {
   return !no ? { address: t.address, note: null } : no.note ? { address: t.address, note: no.note } : null;
 }
 
+// Quote in chat: a terminal's selection handed to the chats of its space through shared
+// state, the shape the chat takes (chat/quote.js QUOTES; mods can't import each other).
+const QUOTES = "herdr-chat.quotes";
+const QUOTE_STALE_MS = 10 * 60 * 1000;
+
+/** The terminal's selection: from terminals(), else from focused() when it's that terminal. */
+function selectionOf(address) {
+  const t = terminals().find((x) => x.address === address);
+  if (t?.selection) return t.selection;
+  const f = focused();
+  return f?.terminal === address ? f.selection : null;
+}
+
+/** The selected text as the terminal shows it: wrapped rows joined, trailing blanks and the shared indent gone. */
+export function selectionText(address, sel) {
+  let [a, b] = [sel.start, sel.end];
+  if (b.row < a.row || (b.row === a.row && b.col < a.col)) [a, b] = [b, a];
+  const lines = [];
+  let cur = "";
+  for (let from = a.row; from <= b.row; from += 128) {
+    const got = terminalRows(address, from, Math.min(128, b.row - from + 1));
+    if (!got) return null;
+    got.rows.forEach((row, i) => {
+      const r = from + i;
+      let col = 0;
+      for (const cell of row.cells) {
+        if ((r > a.row || col >= a.col) && (r < b.row || col <= b.col)) cur += cell.text || " ";
+        col += cell.wide ? 2 : 1;
+      }
+      if (!row.wrapped || r === b.row) { lines.push(cur.replace(/\s+$/, "")); cur = ""; }
+    });
+  }
+  if (cur) lines.push(cur.replace(/\s+$/, ""));
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+  return lines.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n");
+}
+
+/** The pane's terminal with a selection, as a quote: {address, text, space, from}, else null. */
+export function quoteOf(p) {
+  if (p?.tab !== "pane") return null;
+  const address = p.target?.terminal;
+  const sel = address && selectionOf(address);
+  const text = sel && selectionText(address, sel);
+  if (!text) return null;
+  const pane = panes().find((x) => x.pane === p.target?.pane) ?? panes().find((x) => x.terminal === address);
+  const space = spaces().find((s) => (s.tabs ?? []).some((tab) => (tab.id ?? tab) === pane?.tab))?.id ?? focused()?.space ?? null;
+  if (!space) return null;
+  const from = [pane?.name || pane?.title || null, pane?.cwd ? tilde(pane.cwd) : null].filter(Boolean).join(" · ");
+  return { address, text, space, from: from ? `\`${from}\`` : null };
+}
+
+const tilde = (p) => { const h = os.homedir(); return p === h || p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };
+
+function offerQuote(q) {
+  const now = Date.now();
+  const list = (Array.isArray(shared(QUOTES)) ? shared(QUOTES) : []).filter((x) => now - (x?.at ?? 0) < QUOTE_STALE_MS);
+  setShared(QUOTES, [...list, { id: `q${now.toString(36)}`, space: q.space, text: q.text, from: q.from, at: now }]);
+  run("terminal.clear_selection", { terminal: q.address });
+}
+
 // With <appHome>/data/herdr-chat/debug/enabled (the E2E): the menu's terminal and why it isn't offered.
 async function dumpDebug(p) {
   const dir = `${appHome()}/data/herdr-chat/debug`;
@@ -102,12 +164,14 @@ export default class ChatMenu extends Menu {
 
   // The items drawn above the shipped menu, for the terminal it's open on.
   items() {
+    const q = quoteOf(props());
+    const quote = q ? [["Quote in chat", () => offerQuote(q)]] : [];
     const c = chatOf(props());
-    if (c) return this.chatItems(c);
+    if (c) return [...quote, ...this.chatItems(c)];
     const tui = tuiOf(props());
-    if (!tui) return [];
+    if (!tui) return quote;
     // Another machine's agent, or while the agent works: shown, disabled (no action), with why.
-    return [tui.note ? ["Continue as chat", null, tui.note] : ["Continue as chat", () => run(`new-chat.continue:${tui.address}`)]];
+    return [...quote, tui.note ? ["Continue as chat", null, tui.note] : ["Continue as chat", () => run(`new-chat.continue:${tui.address}`)]];
   }
 
   pick(fn) {

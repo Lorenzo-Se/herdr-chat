@@ -16,9 +16,12 @@ export const LINE_H = 19;
 export const OUT_LINE_H = LINE_H - 1; // a tool's output (outputTail, codeview.js OutputView)
 
 // `onLink(url, cx)`: a click on a link in it (the chat's openLink: a web page, or a local file in the editor).
-export function prose(id, text, onLink) {
-  const view = TextView.markdown(id, text).selectable(true);
-  return onLink ? view.on_link_click((url, cx) => onLink(url, cx)) : view;
+// `onSelect(id, selection, cx)`: the person's selection in it settled or cleared (null), for the quote bar.
+export function prose(id, text, onLink, onSelect) {
+  let view = TextView.markdown(id, text).selectable(true);
+  if (onLink) view = view.on_link_click((url, cx) => onLink(url, cx));
+  if (onSelect) view = view.on_selection_change((sel, cx) => onSelect(id, sel, cx));
+  return view;
 }
 
 // Markdown → the chunks drawn one TextView each, so the space between
@@ -62,10 +65,10 @@ export function mdChunks(text) {
 const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
 
 // Markdown as its chunks, spaced (one TextView when it's one chunk).
-export function markdown(id, text, onLink) {
+export function markdown(id, text, onLink, onSelect) {
   const parts = mdChunks(text || " ");
-  if (parts.length === 1) return prose(id, parts[0].text, onLink);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text, onLink))));
+  if (parts.length === 1) return prose(id, parts[0].text, onLink, onSelect);
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text, onLink, onSelect))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -87,7 +90,7 @@ export function blocks(it, c) {
     let el;
     if (b.type === "code") el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
     else if (b.type === "mermaid") el = mermaid(key, b, c);
-    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, b.text, c.openLink);
+    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, b.text, c.openLink, c.select);
     return div().pt(gap).child(el);
   }));
 }

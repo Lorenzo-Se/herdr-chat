@@ -250,6 +250,25 @@ export function queueLabels(s) {
 // (yellow, after this run). A row the host can take back (queue.*Removable)
 // opens for editing on a click, and has ⇄ (to the other lane) and ×.
 // A report's row says who sent it.
+// The quotes waiting for the next message (main.js takeQuotes): one card each, the text it
+// quotes (two lines at most) under where it's from, × to take it out. Sending puts them in
+// front of the message as Markdown quotes.
+export function quoteCards(v, t) {
+  const list = v.quotes ?? [];
+  if (!list.length) return null;
+  return v_flex().w_full().gap(6).children(list.map((q, i) => h_flex().id(`quote-${i}`).w_full().pl(10).pr(4).py(6).gap(8).items_start()
+    .rounded(10).border_1().border_color(alpha(t.accent, 0.35)).bg(alpha(t.accent, 0.07))
+    .child(div().flex_none().w(2).self_stretch().rounded(1).bg(t.accent))
+    .child(v_flex().flex_1().min_w(0).gap(2)
+      .child(h_flex().gap(6).items_center().text_size(11).text_color(t.accent)
+        .child(icon("quote", 11)).child(div().truncate().child(q.from ? `Answering · ${q.from.replace(/`/g, "")}` : "Answering")))
+      .child(div().max_h(38).overflow_hidden().text_size(12.5).line_height("19px").text_color(t.muted).child(q.text.replace(/\s+/g, " "))))
+    .child(div().id(`quote-remove-${i}`).flex_none().p(3).rounded(5).text_color(t.dim)
+      .hover((st) => st.text_color(t.foreground).bg(t.hover)).tooltip("Remove the quote")
+      .on_click((_e, cx) => { cx.stop_propagation(); v.removeQuote(q.id, cx); })
+      .child(icon("x", 11.5)))));
+}
+
 export function queueChips(v, s, t) {
   const q = s.queue ?? {};
   const lane = (kind, texts, ids, removable, from, color, iconName, title) => {
